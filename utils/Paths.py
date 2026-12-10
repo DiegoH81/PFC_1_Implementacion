@@ -11,6 +11,11 @@ COMP_WEIGHTS = f"{OUT_COMPARISON}/weights"
 COMP_LOGS = f"{OUT_COMPARISON}/logs"
 COMP_FIGS = f"{OUT_COMPARISON}/figs"
 
+SWEEP_SEP_WEIGHTS = f"{COMP_WEIGHTS}/sweep_SEP"
+SWEEP_DMD_WEIGHTS = f"{COMP_WEIGHTS}/sweep_DMD"
+SWEEP_SEP_LOGS = f"{COMP_LOGS}/sweep_SEP"
+SWEEP_DMD_LOGS = f"{COMP_LOGS}/sweep_DMD"
+
 
 TEST_PATH = f"{COMP_DATA}/test_set_T0min.pt"
 VAL_PATH = f"{COMP_DATA}/val_set.pt"
@@ -18,5 +23,6 @@ SEP_CKPT = f"{COMP_WEIGHTS}/SEP_best.pt"
 
 def make_dirs():
     for d in (REPLICA_WEIGHTS, REPLICA_LOGS, COMP_DATA, COMP_WEIGHTS,
-              COMP_LOGS, COMP_FIGS):
+              COMP_LOGS, COMP_FIGS,
+              SWEEP_SEP_WEIGHTS, SWEEP_DMD_WEIGHTS, SWEEP_SEP_LOGS, SWEEP_DMD_LOGS):
         os.makedirs(d, exist_ok = True)

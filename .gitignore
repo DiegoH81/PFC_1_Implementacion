@@ -10,3 +10,7 @@ replication_data/*
 
 .vscode/
 .idea/
+
+_archivo/
+comparison/_old/
+OUTPUT_COMPARISON/weights/sweep_*/
