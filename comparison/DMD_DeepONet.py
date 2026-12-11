@@ -56,21 +56,42 @@ def train(tag, train_sols, val_sols, device, lr, hidden, batch, epochs, seed, k,
     
     f_val, modes_val, dyn_val, y_val = [t.to(device) for t in build_tensors(val_sols, k, rank)]
     
-    model = DMD_DeepONet( branch_dim = [N ** 2, hidden, hidden],
-                          modes_dim = [N ** 2, hidden, hidden],
-                          dynamics_dim = [k, hidden, hidden],
-                          trunk_dim = [2] + [hidden] * trunk ).to(device)
+    last_path = f"{SWEEP_DMD_WEIGHTS}/{tag}_last.pt"
+
+    
+    if os.path.exists(last_path):
+        model = DMD_DeepONet.load(last_path, device)
+    else:
+        model = DMD_DeepONet( branch_dim = [N ** 2, hidden, hidden],
+                              modes_dim = [N ** 2, hidden, hidden],
+                              dynamics_dim = [k, hidden, hidden],
+                              trunk_dim = [2] + [hidden] * trunk ).to(device)
     grid = make_grid(device)
     
     optimizer = torch.optim.Adam(model.parameters(), lr = lr)
     scheduler = torch.optim.lr_scheduler.ReduceLROnPlateau(optimizer, patience = 20, factor = 0.5, min_lr = 1e-6)
     
+    start = 0
     best_val = float("inf")
     log_epochs = []
     train_losses = []
     val_losses = []
     
-    for epoch in range(epochs):
+    if os.path.exists(last_path):
+        ckpt = torch.load(last_path, map_location = device)
+        optimizer.load_state_dict(ckpt["optimizer"])
+        scheduler.load_state_dict(ckpt["scheduler"])
+        start = ckpt["epoch"]
+        
+        log = pd.read_csv(f"{SWEEP_DMD_LOGS}/{tag}.csv")
+        log = log[log["Epoch"] <= start]
+        log_epochs = log["Epoch"].tolist()
+        train_losses = log["Train Loss"].tolist()
+        val_losses = log["Val L2"].tolist()
+        best_val = min(val_losses)
+        print(f"{tag} resuming from epoch {start}")
+        
+    for epoch in range(start, epochs):
         model.train()
         total = 0.0
         for f, modes, dyn, y in train_loader:
@@ -95,12 +116,15 @@ def train(tag, train_sols, val_sols, device, lr, hidden, batch, epochs, seed, k,
                 best_val = val_rel
                 model.save(f"{SWEEP_DMD_WEIGHTS}/{tag}_best.pt", epoch + 1, optimizer, scheduler)
             
+            model.save(last_path, epoch + 1, optimizer, scheduler)
+            
             log_epochs.append(epoch + 1)
             train_losses.append(train_loss)
             val_losses.append(val_rel)
             pd.DataFrame({"Epoch": log_epochs, "Train Loss": train_losses, "Val L2": val_losses}).to_csv(f"{SWEEP_DMD_LOGS}/{tag}.csv", index = False)
             print(f"[{tag}] epoch {epoch + 1}/{epochs} - train {train_loss:.4e} - val L2 {val_rel:.4e}")
 
+    model.save(f"{SWEEP_DMD_WEIGHTS}/{tag}_final.pt", epochs, optimizer, scheduler)
 
 if __name__ == "__main__":
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -108,7 +132,7 @@ if __name__ == "__main__":
     
     pending = []
     for run in RUNS:
-        if not os.path.exists(f"{SWEEP_DMD_WEIGHTS}/{run['tag']}_best.pt"):
+        if not os.path.exists(f"{SWEEP_DMD_WEIGHTS}/{run['tag']}_final.pt"):
             pending.append(run["tag"])
     
     
@@ -136,12 +160,13 @@ if __name__ == "__main__":
         cfg = dict(DEFAULTS)
         cfg.update({key: v for key, v in run.items() if key != "tag"})
         tag = run["tag"]
-        path = f"{SWEEP_DMD_WEIGHTS}/{tag}_best.pt"
         
-        if not os.path.exists(path):
+
+        if not os.path.exists(f"{SWEEP_DMD_WEIGHTS}/{tag}_final.pt"):
             print(f"\n=== {tag} ===")
             train(tag, train_sols, val_sols, device, **cfg)
         
+        path = f"{SWEEP_DMD_WEIGHTS}/{tag}_best.pt"
         model = DMD_DeepONet.load(path, device)
         f, modes, dyn, y = [t.to(device) for t in build_tensors(test_sols, cfg["k"], cfg["rank"])]
         with torch.no_grad():

@@ -29,7 +29,6 @@ def predict(model, T0, a, x, t, device):
     a_t = torch.tensor([[a]], device = device)
     return model(u0, x, x, t, a_t)[0, :, :, :, 0].permute(2, 0, 1)
 
-
 def train(tag, vals, device, lr, hidden, latent_dim, rank, w_res, p_res, seed):
     torch.manual_seed(seed)
     np.random.seed(seed)
@@ -57,9 +56,15 @@ def train(tag, vals, device, lr, hidden, latent_dim, rank, w_res, p_res, seed):
     x_te = lin(DIM_MESH)
     t_te = lin(T_SIZE)
     
-    model = SEP_DeepONet(branch_dim = [1, hidden, hidden, hidden, hidden, hidden, latent_dim],
-                         trunk_dim = [1, hidden, hidden, hidden, hidden, hidden, latent_dim],
-                         rank = rank).to(device)
+    last_path = f"{SWEEP_SEP_WEIGHTS}/{tag}_last.pt"
+
+
+    if os.path.exists(last_path):
+        model = SEP_DeepONet.load(last_path, device)
+    else:
+        model = SEP_DeepONet(branch_dim = [1, hidden, hidden, hidden, hidden, hidden, latent_dim],
+                             trunk_dim = [1, hidden, hidden, hidden, hidden, hidden, latent_dim],
+                             rank = rank).to(device)
     
     optimizer = torch.optim.Adam(model.parameters(), lr = lr)
     scheduler = torch.optim.lr_scheduler.ExponentialLR(optimizer, gamma = 0.9**(1/2000))
@@ -71,10 +76,25 @@ def train(tag, vals, device, lr, hidden, latent_dim, rank, w_res, p_res, seed):
                 errs.append(rel_l2(predict(model, T0, a, x_te, t_te, device), s))
         return float(np.mean(errs))
     
+    start = 0
     train_losses, val_losses, log_epochs = [], [], []
-    
     best_val = float("inf")
-    for epoch in range(n_epochs):
+    
+    if os.path.exists(last_path):
+        ckpt = torch.load(last_path, map_location = device)
+        optimizer.load_state_dict(ckpt["optimizer"])
+        scheduler.load_state_dict(ckpt["scheduler"])
+        start = ckpt["epoch"]
+        
+        log = pd.read_csv(f"{SWEEP_SEP_LOGS}/{tag}.csv")
+        log = log[log["Epoch"] <= start]
+        log_epochs = log["Epoch"].tolist()
+        train_losses = log["Train Loss"].tolist()
+        val_losses = log["Val L2"].tolist()
+        best_val = min(val_losses)
+        print(f"{tag} resuming from epoch {start}")
+        
+    for epoch in range(start, n_epochs):
         model.train()
         
         pred_ic = model(u_tr, x_ic, y_ic, t_ic, a_ic)
@@ -110,6 +130,8 @@ def train(tag, vals, device, lr, hidden, latent_dim, rank, w_res, p_res, seed):
                 best_val = val_loss
                 model.save(f"{SWEEP_SEP_WEIGHTS}/{tag}_best.pt", epoch + 1, optimizer, scheduler)
             
+            model.save(last_path, epoch + 1, optimizer, scheduler)
+            
             log_epochs.append(epoch + 1)
             train_losses.append(loss.item())
             val_losses.append(val_loss)
@@ -118,7 +140,8 @@ def train(tag, vals, device, lr, hidden, latent_dim, rank, w_res, p_res, seed):
             
             pd.DataFrame({"Epoch": log_epochs, "Train Loss": train_losses,
                           "Val L2": val_losses}).to_csv(f"{SWEEP_SEP_LOGS}/{tag}.csv", index = False)
-
+            
+    model.save(f"{SWEEP_SEP_WEIGHTS}/{tag}_final.pt", n_epochs, optimizer, scheduler)
 
 if __name__ == "__main__":
     device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -126,7 +149,7 @@ if __name__ == "__main__":
     
     pending = []
     for run in RUNS:
-        if not os.path.exists(f"{SWEEP_SEP_WEIGHTS}/{run['tag']}_best.pt"):
+        if not os.path.exists(f"{SWEEP_SEP_WEIGHTS}/{run['tag']}_final.pt"):
             pending.append(run["tag"])
     
     if len(pending) > 0:
@@ -149,12 +172,13 @@ if __name__ == "__main__":
         cfg = dict(DEFAULTS)
         cfg.update({key: v for key, v in run.items() if key != "tag"})
         tag = run["tag"]
-        path = f"{SWEEP_SEP_WEIGHTS}/{tag}_best.pt"
         
-        if not os.path.exists(path):
+        
+        if not os.path.exists(f"{SWEEP_SEP_WEIGHTS}/{tag}_final.pt"):
             print(f"\n=== {tag} ===")
             train(tag, vals, device, **cfg)
         
+        path = f"{SWEEP_SEP_WEIGHTS}/{tag}_best.pt"
         model = SEP_DeepONet.load(path, device)
         
         rows = []
