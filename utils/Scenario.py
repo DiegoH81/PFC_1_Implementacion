@@ -19,11 +19,11 @@ T_SIZE = 50
 LENGTH_PLATE = 0.10
 TIME_END = 9.0
 MATERIALS_alpha = { "Cobre": 111.0,
-                    "Aluminio": 97.0,
-                    "Hierro": 23.0,
+                    #"Aluminio": 97.0,
+                    #"Hierro": 23.0,
                     "Aire (300 K)": 19.0,
-                    "Acero 1% C": 11.72,
-                    "Titanio": 9.3,
+                    #"Acero 1% C": 11.72,
+                    #"Titanio": 9.3,
                     "Inox 304": 4.2 }
 
 
@@ -74,10 +74,13 @@ def make_dataset(alpha, n, seed = None, accept = None):
 def has_enough_heat(sol):
     return sol[0][1][1] >= T0_MIN
 
+TEST_INDEX = { "Cobre": 0, "Aire (300 K)": 3, "Inox 304": 6 }
+
 def get_test_set():
     make_dirs()
     test = {}
-    for i, (name, alpha) in enumerate(MATERIALS.items()):
+    for name, alpha in MATERIALS.items():
+        i = TEST_INDEX[name]
         path = f"{COMP_DATA}/test_{i}.pkl"
         
         if os.path.exists(path):
@@ -88,3 +91,38 @@ def get_test_set():
         test[name].save(path)
     
     return test
+
+
+# m_SIZE
+FINE = 100
+
+class FixedRng:
+    def __init__(self, T0):
+        self.T0 = T0
+    
+    def uniform(self, low, high):
+        return self.T0
+
+def fine_solution(T0, alpha):
+    sim = eq.HeatEquation2D(spatial_size = (FINE, FINE), total_time = TOTAL_TIME, temporal_size = T_SIZE,
+                            alpha = alpha, mode = SOLVER_MODE, rng = FixedRng(T0))
+    return sim.solve().astype(np.float32)
+
+def make_sols(N, alpha, n, seed = None):
+    dataset = eq.HeatEquationDataset(eq.HeatEquation2D, n, seed = seed, spatial_size = (N, N),
+                                     total_time = TOTAL_TIME, temporal_size = T_SIZE,
+                                     alpha = alpha, mode = SOLVER_MODE)
+    return list(dataset)
+
+def test_materials():
+    order_all = sorted(MATERIALS, key = MATERIALS.get)
+    return [order_all[0], order_all[len(order_all) // 2], order_all[-1]]
+
+def get_fine_test():
+    test = get_test_set()
+    refs = []
+    for name in test_materials():
+        for sol in test[name]:
+            T0 = float(sol[0][1][1])
+            refs.append((name, T0, fine_solution(T0, MATERIALS[name])))
+    return refs
